@@ -127,11 +127,22 @@ class Controller:
         checkpoint = normalize_timestamp(generation.last_metric_ts) if generation.last_metric_ts else None
         start = datetime.fromtimestamp(checkpoint, UTC) - timedelta(minutes=10) \
             if generation.last_metric_ts else max(datetime.fromtimestamp(generation.created_at, UTC), end - timedelta(days=30))
-        payload = await self.yandex.read_bytes_sent(
-            target.yandex.folder_id, generation.resource_id, start.isoformat(), end.isoformat()
-        )
-        timestamps, values = extract_series(payload)
-        increment, checkpoint = integrate_rate_series(timestamps, values, checkpoint)
+        increment = 0.0
+        # Yandex Monitoring rejects raw-data requests wider than seven days.
+        # Read the range in bounded chunks while carrying one checkpoint across
+        # chunks so their shared boundary is never counted twice.
+        cursor = start
+        max_window = timedelta(days=7) - timedelta(seconds=1)
+        while cursor < end:
+            chunk_end = min(cursor + max_window, end)
+            payload = await self.yandex.read_bytes_sent(
+                target.yandex.folder_id, generation.resource_id,
+                cursor.isoformat(), chunk_end.isoformat(),
+            )
+            timestamps, values = extract_series(payload)
+            chunk_increment, checkpoint = integrate_rate_series(timestamps, values, checkpoint)
+            increment += chunk_increment
+            cursor = chunk_end
         generation = await self.db.update_generation(
             generation.id, bytes_sent=generation.bytes_sent + increment, last_metric_ts=checkpoint
         )

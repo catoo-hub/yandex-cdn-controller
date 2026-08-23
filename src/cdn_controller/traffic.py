@@ -35,12 +35,20 @@ def integrate_rate_series(timestamps: list[float], values: list[float], after: f
 
 
 def extract_series(payload: dict) -> tuple[list[float], list[float]]:
-    timestamps: list[float] = []
-    values: list[float] = []
+    # Monitoring can return multiple series for the same metric (for example,
+    # one per CDN edge/label set).  edge.bytes_sent is a rate, so the resource
+    # total is the sum of all series at a timestamp.  Flattening the series and
+    # then integrating them as one line connects unrelated points and commonly
+    # undercounts the result (by roughly 50% when two series are present).
+    totals: dict[float, float] = {}
     for metric in payload.get("metrics", []):
         series = metric.get("timeseries", {})
         ts = series.get("timestamps", [])
         raw = series.get("doubleValues") or series.get("int64Values") or []
-        timestamps.extend(float(item) for item in ts)
-        values.extend(float(item) for item in raw)
-    return timestamps, values
+        for timestamp, value in zip(ts, raw):
+            if value is None:
+                continue
+            normalized = normalize_timestamp(float(timestamp))
+            totals[normalized] = totals.get(normalized, 0.0) + float(value)
+    timestamps = sorted(totals)
+    return timestamps, [totals[timestamp] for timestamp in timestamps]
