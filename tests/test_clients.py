@@ -2,10 +2,12 @@ import json
 import pytest
 import respx
 import uuid
-from httpx import Response
+import httpx
+from httpx import Request, Response
 
 from cdn_controller.clients import (
-    CloudflareClient, ProviderError, RemnawaveClient, YandexClient, YandexIamAuth, webhook_signature,
+    CloudflareClient, JsonClient, ProviderError, RemnawaveClient, YandexClient, YandexIamAuth,
+    exception_detail, webhook_signature,
 )
 
 
@@ -34,6 +36,10 @@ def test_provider_error_includes_bounded_response_body():
     error = ProviderError("yandex-cdn", "HTTP 400", 400, '{"message":"invalid field"}')
     assert str(error) == 'yandex-cdn: HTTP 400; response={"message":"invalid field"}'
     assert error.body == '{"message":"invalid field"}'
+
+
+def test_exception_detail_names_exceptions_with_empty_messages():
+    assert exception_detail(httpx.ReadError("")) == "ReadError"
 
 
 @pytest.mark.asyncio
@@ -180,6 +186,43 @@ async def test_authorized_key_is_exchanged_and_cached(tmp_path, monkeypatch):
     finally:
         await auth.close()
     assert route.call_count == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_iam_exchange_error_includes_http_status_and_response(tmp_path, monkeypatch):
+    key_file = tmp_path / "key.json"
+    key_file.write_text(
+        '{"id":"key-id","service_account_id":"sa-id","private_key":"secret"}', encoding="utf-8"
+    )
+    monkeypatch.setattr("cdn_controller.clients.jwt.encode", lambda *args, **kwargs: "signed-jwt")
+    respx.post("https://iam.api.cloud.yandex.net/iam/v1/tokens").mock(
+        return_value=Response(401, json={"message": "invalid JWT"})
+    )
+    auth = YandexIamAuth(str(key_file))
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await auth.headers()
+    finally:
+        await auth.close()
+    assert "HTTP 401" in str(caught.value)
+    assert "invalid JWT" in str(caught.value)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_json_client_names_empty_network_errors():
+    route = respx.get("https://provider.example.test/check").mock(
+        side_effect=httpx.ReadError("", request=Request("GET", "https://provider.example.test/check"))
+    )
+    client = JsonClient("provider", "https://provider.example.test", {}, timeout=1)
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await client.request("GET", "/check")
+    finally:
+        await client.close()
+    assert str(caught.value) == "provider: ReadError"
+    assert route.call_count == 4
 
 
 @pytest.mark.asyncio

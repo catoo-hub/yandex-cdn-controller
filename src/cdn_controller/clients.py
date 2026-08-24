@@ -27,6 +27,12 @@ class ProviderError(RuntimeError):
         self.body = body
 
 
+def exception_detail(exc: BaseException) -> str:
+    """Return useful text even for httpx exceptions whose str() is empty."""
+    message = str(exc).strip()
+    return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
+
+
 class YandexIamAuth:
     AUDIENCE = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
 
@@ -72,12 +78,34 @@ class YandexIamAuth:
                 {"aud": self.AUDIENCE, "iss": key["service_account_id"], "iat": now, "exp": now + 3600},
                 key["private_key"], algorithm="PS256", headers={"kid": key["id"]},
             )
-            try:
-                response = await self._http.post(self.AUDIENCE, json={"jwt": assertion})
-                response.raise_for_status()
-                result = response.json()
-            except (httpx.HTTPError, ValueError) as exc:
-                raise ProviderError("yandex-iam", f"IAM token exchange failed: {exc}") from exc
+            last_error: BaseException | None = None
+            for attempt in range(4):
+                try:
+                    response = await self._http.post(self.AUDIENCE, json={"jwt": assertion})
+                    if response.status_code in {429, 500, 502, 503, 504} and attempt < 3:
+                        await asyncio.sleep(2 ** attempt)
+                        continue
+                    if response.is_error:
+                        raise ProviderError(
+                            "yandex-iam", f"IAM token exchange failed: HTTP {response.status_code}",
+                            response.status_code, response.text,
+                        )
+                    result = response.json()
+                    break
+                except ProviderError:
+                    raise
+                except (httpx.TimeoutException, httpx.NetworkError, ValueError) as exc:
+                    last_error = exc
+                    if attempt < 3:
+                        await asyncio.sleep(2 ** attempt)
+                        continue
+                    raise ProviderError(
+                        "yandex-iam", f"IAM token exchange failed: {exception_detail(exc)}"
+                    ) from exc
+            else:  # pragma: no cover - the loop always returns or raises
+                raise ProviderError(
+                    "yandex-iam", f"IAM token exchange failed: {exception_detail(last_error or RuntimeError())}"
+                )
             token = result.get("iamToken")
             if not token:
                 raise ProviderError("yandex-iam", "IAM response has no iamToken")
@@ -121,7 +149,10 @@ class JsonClient:
                 if attempt < 3:
                     await asyncio.sleep(2 ** attempt)
                     continue
-        raise ProviderError(self.provider, str(last_error or "request failed"))
+        raise ProviderError(
+            self.provider,
+            exception_detail(last_error) if last_error is not None else "request failed",
+        )
 
     async def close(self) -> None:
         await self.client.aclose()
