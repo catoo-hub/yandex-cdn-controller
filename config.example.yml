@@ -9,7 +9,7 @@ drain_hours: 24
 providers:
   remnawave:
     primary:                            # Произвольное локальное имя панели.
-      base_url: https://panel.nyako.app # URL панели без завершающего слеша.
+      base_url: https://panel.example.com # URL панели без завершающего слеша.
       token_env: REMNAWAVE_PRIMARY_TOKEN
       # Remnawave Panel 2.7.3–2.7.4 и 2.8.x.
       host_get_endpoint: /api/hosts/{host_id}
@@ -21,18 +21,18 @@ targets:
     yandex:
       # ID каталога Yandex Cloud: выбрать каталог -> Обзор -> ID каталога.
       folder_id: replace-with-yandex-folder-id
-      # Числовой ID существующей origin group, ведущей на dewl.nyako.app.
+      # Числовой ID существующей origin group, ведущей на origin.example.com.
       # Это не ID CDN-ресурса.
       origin_group_id: 123456
       origin_protocol: HTTPS
       # Настоящий домен origin-ноды; не новый публичный CDN-домен.
-      origin_host_header: dewl.nyako.app
+      origin_host_header: origin.example.com
     domain:
       # DNS-зона, обслуживаемая Cloudflare.
-      zone: nyako.app
-      # Первый домен будет yc-de-001.nyako.app, затем 002 и т.д.
-      pattern: yc-de-{sequence:03d}.nyako.app
-      # Cloudflare: nyako.app -> Overview -> Zone ID.
+      zone: example.com
+      # Первый домен будет yc-de-001.example.com, затем 002 и т.д.
+      pattern: yc-de-{sequence:03d}.example.com
+      # Cloudflare: example.com -> Overview -> Zone ID.
       cloudflare_zone_id: replace-with-cloudflare-zone-id
     remnawave:
       panel: primary                    # Ссылка на providers.remnawave.primary.
@@ -44,7 +44,7 @@ targets:
       port: 443
       # Точно тот же XHTTP path, что в inbound и клиентской ссылке.
       path: /content/sec.mp4/
-      # Ожидаемые ответы нашей схемы: обычный корень 200, XHTTP GET 400.
+      # Пример ожидаемых ответов: обычный корень 200, XHTTP GET 400.
       expected_root_status: 200
       expected_path_status: 400
     rotation:
